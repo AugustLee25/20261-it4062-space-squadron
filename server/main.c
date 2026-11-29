@@ -759,6 +759,124 @@ static void cmd_open_chest(ClientSlot *cli, const char *raw_line) {
     log_event("CHEST", logmsg);
 }
 
+/* BUY <vat_pham> [so_luong_hoac_vi_tri] */
+static void cmd_buy(ClientSlot *cli, int n, const char *item, const char *arg2) {
+    if (n < 2) {
+        send_line(cli->fd, "ERR 400 usage: BUY <item> [qty|slot]");
+        return;
+    }
+    Match *m = match_find_by_user(cli->username);
+    if (!m) {
+        send_line(cli->fd, "ERR 412 you are not in a match");
+        return;
+    }
+    Ship *s = match_find_ship(m, cli->username);
+    if (!s->alive) {
+        send_line(cli->fd, "ERR 412 ship is destroyed");
+        return;
+    }
+
+    int param = (n >= 3) ? atoi(arg2) : 1;
+    if (strcmp(item, "AMMO_30MM") == 0) {
+        if (param <= 0) { send_line(cli->fd, "ERR 400 invalid quantity"); return; }
+        int cost = param * PRICE_AMMO_30MM;
+        if (s->coin < cost) { send_line(cli->fd, "ERR 430 not enough coin"); return; }
+        s->coin -= cost;
+        s->ammo += param * AMMO_CRATE_SIZE;
+    } else if (strcmp(item, "LASER") == 0) {
+        if (1 + s->lasers >= MAX_CANNONS) {
+            send_line(cli->fd, "ERR 431 cannon limit reached");
+            return;
+        }
+        if (s->coin < PRICE_LASER) { send_line(cli->fd, "ERR 430 not enough coin"); return; }
+        s->coin -= PRICE_LASER;
+        s->lasers++;
+    } else if (strcmp(item, "LASER_POWER") == 0) {
+        if (param <= 0) { send_line(cli->fd, "ERR 400 invalid quantity"); return; }
+        int cost = param * PRICE_LASER_POWER;
+        if (s->coin < cost) { send_line(cli->fd, "ERR 430 not enough coin"); return; }
+        s->coin -= cost;
+        s->laser_power += param * LASER_POWER_SHOTS;
+    } else if (strcmp(item, "MISSILE") == 0) {
+        if (param <= 0) { send_line(cli->fd, "ERR 400 invalid quantity"); return; }
+        if (s->missiles + param > MAX_MISSILES) {
+            send_line(cli->fd, "ERR 431 missile limit reached");
+            return;
+        }
+        int cost = param * PRICE_MISSILE;
+        if (s->coin < cost) { send_line(cli->fd, "ERR 430 not enough coin"); return; }
+        s->coin -= cost;
+        s->missiles += param;
+    } else if (strcmp(item, "ARMOR_BASIC") == 0 || strcmp(item, "ARMOR_ENHANCED") == 0) {
+        int is_enh = (strcmp(item, "ARMOR_ENHANCED") == 0);
+        int cost = is_enh ? PRICE_ARMOR_ENHANCED : PRICE_ARMOR_BASIC;
+        int val = is_enh ? ARMOR_ENHANCED_VAL : ARMOR_BASIC_VAL;
+
+        int slot = -1;
+        if (n >= 3) {
+            int p = atoi(arg2);
+            if (p != 1 && p != 2) { send_line(cli->fd, "ERR 400 armor slot must be 1 or 2"); return; }
+            slot = p - 1;
+        } else {
+            if (s->armor[0] == 0) slot = 0;
+            else if (s->armor[1] == 0) slot = 1;
+            else {
+                send_line(cli->fd, "ERR 431 armor slots full, specify slot 1 or 2");
+                return;
+            }
+        }
+        if (s->coin < cost) { send_line(cli->fd, "ERR 430 not enough coin"); return; }
+        s->coin -= cost;
+        s->armor[slot] = val;
+    } else {
+        send_line(cli->fd, "ERR 400 unknown item");
+        return;
+    }
+
+    char resp[128];
+    snprintf(resp, sizeof(resp), "OK BUY %s coin=%d", item, s->coin);
+    send_line(cli->fd, resp);
+    log_event("SHOP", resp);
+}
+
+/* REPAIR <so_hp> */
+static void cmd_repair(ClientSlot *cli, int n, const char *arg1) {
+    if (n < 2) {
+        send_line(cli->fd, "ERR 400 usage: REPAIR <hp>");
+        return;
+    }
+    Match *m = match_find_by_user(cli->username);
+    if (!m) {
+        send_line(cli->fd, "ERR 412 you are not in a match");
+        return;
+    }
+    Ship *s = match_find_ship(m, cli->username);
+    if (!s->alive) {
+        send_line(cli->fd, "ERR 412 ship is destroyed");
+        return;
+    }
+
+    int amt = atoi(arg1);
+    if (amt <= 0) {
+        send_line(cli->fd, "ERR 400 invalid hp amount");
+        return;
+    }
+    int missing = INIT_HP - s->hp;
+    if (amt > missing) amt = missing;
+    int cost = amt * REPAIR_COST_PER_HP;
+    if (s->coin < cost) {
+        send_line(cli->fd, "ERR 430 not enough coin");
+        return;
+    }
+    s->coin -= cost;
+    s->hp += amt;
+
+    char resp[128];
+    snprintf(resp, sizeof(resp), "OK REPAIR hp=%d coin=%d", s->hp, s->coin);
+    send_line(cli->fd, resp);
+    log_event("SHOP", resp);
+}
+
 /* Cac lenh lam thay doi doi / thach dau: khong duoc dung khi dang trong tran */
 static int is_blocked_in_match(const char *cmd) {
     static const char *blocked[] = {
@@ -862,6 +980,10 @@ static void handle_line(ClientSlot *cli, const char *line) {
         cmd_ships(cli);
     } else if (strcmp(cmd, CMD_OPEN_CHEST) == 0) {
         cmd_open_chest(cli, line);
+    } else if (strcmp(cmd, CMD_BUY) == 0) {
+        cmd_buy(cli, n, arg1, arg2);
+    } else if (strcmp(cmd, CMD_REPAIR) == 0) {
+        cmd_repair(cli, n, arg1);
     } else {
         char resp[BUF_SIZE];
         snprintf(resp, sizeof(resp), "ERR unknown command: %s", line);
