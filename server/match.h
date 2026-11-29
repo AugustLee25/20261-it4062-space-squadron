@@ -30,6 +30,7 @@ typedef struct {
     Ship ships[MAX_SHIPS];
     int ship_count;
     time_t started_at;
+    time_t last_chest_at;
 } Match;
 
 void match_init(void);
@@ -37,6 +38,7 @@ void ship_reset(Ship *s, const char *user, const char *team);
 Match *match_create(const Team *a, const Team *b);
 Match *match_find_by_user(const char *user);
 Match *match_find_by_team(const char *team);
+Match *match_at(int idx);
 Ship *match_find_ship(Match *m, const char *user);
 
 #endif

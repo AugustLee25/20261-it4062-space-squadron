@@ -41,6 +41,7 @@ Match *match_create(const Team *a, const Team *b) {
             add_team_ships(m, a);
             add_team_ships(m, b);
             m->started_at = time(NULL);
+            m->last_chest_at = m->started_at - CHEST_SPAWN_SEC + 3;
             return m;
         }
     }
@@ -69,4 +70,9 @@ Match *match_find_by_team(const char *team) {
         }
     }
     return NULL;
+}
+
+Match *match_at(int idx) {
+    if (idx < 0 || idx >= MAX_MATCHES) return NULL;
+    return matches[idx].used ? &matches[idx] : NULL;
 }

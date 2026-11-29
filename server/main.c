@@ -9,6 +9,7 @@
 #include <signal.h>
 
 #include "auth.h"
+#include "chest.h"
 #include "framing.h"
 #include "logger.h"
 #include "protocol.h"
@@ -677,6 +678,87 @@ static void cmd_ships(ClientSlot *cli) {
     send_line(cli->fd, resp);
 }
 
+/* Tha ruong ngau nhien cho cac tran dang dien ra */
+static void check_chest_spawns(void) {
+    time_t now = time(NULL);
+    for (int i = 0; i < MAX_MATCHES; i++) {
+        Match *m = match_at(i);
+        if (!m || now - m->last_chest_at < CHEST_SPAWN_SEC) continue;
+
+        m->last_chest_at = now;
+        Chest *c = chest_spawn(m->id);
+        if (!c) continue;
+
+        char msg[BUF_SIZE];
+        if (c->is_mcq) {
+            snprintf(msg, sizeof(msg), "EVT CHEST %d %s MCQ %s|%s|%s|%s|%s",
+                     c->id, chest_tier_name(c->tier),
+                     c->question, c->opt_a, c->opt_b, c->opt_c, c->opt_d);
+        } else {
+            snprintf(msg, sizeof(msg), "EVT CHEST %d %s SHORT %s",
+                     c->id, chest_tier_name(c->tier), c->question);
+        }
+        notify_match(m, msg);
+
+        char logmsg[128];
+        snprintf(logmsg, sizeof(logmsg), "match %d spawned %s chest #%d",
+                 m->id, chest_tier_name(c->tier), c->id);
+        log_event("CHEST", logmsg);
+    }
+}
+
+/* OPEN_CHEST <chest_id> <dap_an>* */
+static void cmd_open_chest(ClientSlot *cli, const char *raw_line) {
+    int chest_id = 0;
+    int offset = 0;
+    if (sscanf(raw_line, "OPEN_CHEST %d %n", &chest_id, &offset) < 1 ||
+        offset == 0 || raw_line[offset] == '\0') {
+        send_line(cli->fd, "ERR 400 usage: OPEN_CHEST <chest_id> <answer>");
+        return;
+    }
+
+    Match *m = match_find_by_user(cli->username);
+    if (!m) {
+        send_line(cli->fd, "ERR 412 you are not in a match");
+        return;
+    }
+    Ship *s = match_find_ship(m, cli->username);
+    if (!s->alive) {
+        send_line(cli->fd, "ERR 412 ship is destroyed");
+        return;
+    }
+
+    Chest *c = chest_find(chest_id, m->id);
+    if (!c) {
+        send_line(cli->fd, "ERR 404 chest not found");
+        return;
+    }
+
+    int rc = chest_answer(c, raw_line + offset);
+    if (rc == CHEST_ERR_TAKEN) {
+        send_line(cli->fd, "ERR 434 chest already opened");
+        return;
+    }
+    if (rc == CHEST_ERR_WRONG) {
+        send_line(cli->fd, "ERR 433 wrong answer");
+        return;
+    }
+
+    s->coin += c->coin;
+
+    char resp[128];
+    snprintf(resp, sizeof(resp), "OK OPEN_CHEST %d coin=%d total=%d", c->id, c->coin, s->coin);
+    send_line(cli->fd, resp);
+
+    char evt[128];
+    snprintf(evt, sizeof(evt), "EVT CHEST_OPENED %d %s %d", c->id, cli->username, c->coin);
+    notify_match(m, evt);
+
+    char logmsg[128];
+    snprintf(logmsg, sizeof(logmsg), "%s opened chest #%d (+%d coin)", cli->username, c->id, c->coin);
+    log_event("CHEST", logmsg);
+}
+
 /* Cac lenh lam thay doi doi / thach dau: khong duoc dung khi dang trong tran */
 static int is_blocked_in_match(const char *cmd) {
     static const char *blocked[] = {
@@ -778,6 +860,8 @@ static void handle_line(ClientSlot *cli, const char *line) {
         cmd_status(cli);
     } else if (strcmp(cmd, CMD_SHIPS) == 0) {
         cmd_ships(cli);
+    } else if (strcmp(cmd, CMD_OPEN_CHEST) == 0) {
+        cmd_open_chest(cli, line);
     } else {
         char resp[BUF_SIZE];
         snprintf(resp, sizeof(resp), "ERR unknown command: %s", line);
@@ -823,6 +907,7 @@ int main(int argc, char *argv[]) {
     auth_init();
     team_init();
     match_init();
+    chest_init();
     printf("Server listening on port %d...\n", port);
     log_event("SERVER", "Started listening");
 
@@ -845,6 +930,7 @@ int main(int argc, char *argv[]) {
             break;
         }
         check_expired_requests();
+        check_chest_spawns();
 
         if (FD_ISSET(listen_fd, &readfds)) {
             int cfd = accept(listen_fd, NULL, NULL);
