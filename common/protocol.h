@@ -73,6 +73,7 @@
 #define CMD_OPEN_CHEST "OPEN_CHEST"
 #define CMD_BUY        "BUY"
 #define CMD_REPAIR     "REPAIR"
+#define CMD_ATTACK     "ATTACK"
 
 #define REQUEST_TIMEOUT_SEC 120
 #define CHEST_SPAWN_SEC     15

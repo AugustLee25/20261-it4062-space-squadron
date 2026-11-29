@@ -877,6 +877,85 @@ static void cmd_repair(ClientSlot *cli, int n, const char *arg1) {
     log_event("SHOP", resp);
 }
 
+/* ATTACK <target_user> <CANNON|LASER|MISSILE> */
+static void cmd_attack(ClientSlot *cli, int n, const char *target_user, const char *weapon) {
+    if (n < 3) {
+        send_line(cli->fd, "ERR 400 usage: ATTACK <target_user> <CANNON|LASER|MISSILE>");
+        return;
+    }
+    Match *m = match_find_by_user(cli->username);
+    if (!m) {
+        send_line(cli->fd, "ERR 412 you are not in a match");
+        return;
+    }
+    Ship *att = match_find_ship(m, cli->username);
+    if (!att->alive) {
+        send_line(cli->fd, "ERR 412 ship is destroyed");
+        return;
+    }
+    Ship *tgt = match_find_ship(m, target_user);
+    if (!tgt || strcmp(tgt->team, att->team) == 0 || !tgt->alive) {
+        send_line(cli->fd, "ERR 435 invalid target");
+        return;
+    }
+
+    int dam = 0;
+    if (strcmp(weapon, "CANNON") == 0) {
+        if (att->ammo < 1) { send_line(cli->fd, "ERR 432 out of ammo"); return; }
+        att->ammo--;
+        dam = DAM_30MM;
+    } else if (strcmp(weapon, "LASER") == 0) {
+        if (att->lasers < 1 || att->laser_power < 1) {
+            send_line(cli->fd, "ERR 432 no laser or power");
+            return;
+        }
+        att->laser_power--;
+        dam = DAM_LASER;
+    } else if (strcmp(weapon, "MISSILE") == 0) {
+        if (att->missiles < 1) { send_line(cli->fd, "ERR 432 out of missiles"); return; }
+        att->missiles--;
+        dam = DAM_MISSILE;
+    } else {
+        send_line(cli->fd, "ERR 400 unknown weapon");
+        return;
+    }
+
+    int rem = dam;
+    for (int l = MAX_ARMOR_LAYERS - 1; l >= 0 && rem > 0; l--) {
+        if (tgt->armor[l] > 0) {
+            int absorb = (tgt->armor[l] >= rem) ? rem : tgt->armor[l];
+            tgt->armor[l] -= absorb;
+            rem -= absorb;
+        }
+    }
+    if (rem > 0) {
+        tgt->hp -= rem;
+        if (tgt->hp <= 0) {
+            tgt->hp = 0;
+            tgt->alive = 0;
+        }
+    }
+
+    int total_armor = 0;
+    for (int l = 0; l < MAX_ARMOR_LAYERS; l++) total_armor += tgt->armor[l];
+
+    char resp[128];
+    snprintf(resp, sizeof(resp), "OK ATTACK %s dam=%d", tgt->user, dam);
+    send_line(cli->fd, resp);
+
+    char evt[192];
+    snprintf(evt, sizeof(evt), "EVT HIT %s %s %s %d hp=%d armor=%d",
+             att->user, tgt->user, weapon, dam, tgt->hp, total_armor);
+    notify_match(m, evt);
+    log_event("BATTLE", evt);
+
+    if (!tgt->alive) {
+        snprintf(evt, sizeof(evt), "EVT SHIP_DESTROYED %s", tgt->user);
+        notify_match(m, evt);
+        log_event("BATTLE", evt);
+    }
+}
+
 /* Cac lenh lam thay doi doi / thach dau: khong duoc dung khi dang trong tran */
 static int is_blocked_in_match(const char *cmd) {
     static const char *blocked[] = {
@@ -984,6 +1063,8 @@ static void handle_line(ClientSlot *cli, const char *line) {
         cmd_buy(cli, n, arg1, arg2);
     } else if (strcmp(cmd, CMD_REPAIR) == 0) {
         cmd_repair(cli, n, arg1);
+    } else if (strcmp(cmd, CMD_ATTACK) == 0) {
+        cmd_attack(cli, n, arg1, arg2);
     } else {
         char resp[BUF_SIZE];
         snprintf(resp, sizeof(resp), "ERR unknown command: %s", line);
