@@ -1,0 +1,12 @@
+MCQ|Giao thuc nao hoat dong o tang Giao van (Transport) co bao dam tin cay?|UDP|TCP|ICMP|ARP|B
+MCQ|Cong mac dinh cua dich vu HTTP la bao nhieu?|21|22|80|443|C
+MCQ|Ham nao tren socket server dung de chap nhan ket noi moi?|bind|listen|accept|connect|C
+MCQ|Trong mo hinh OSI, tang nao chiu trach nhiem dinh tuyen goi tin?|Physical|Data Link|Network|Transport|C
+MCQ|Cong mac dinh cua giao thuc SSH la gi?|22|23|25|53|A
+MCQ|Ky thuat I/O multiplexing nao dung fd_set tren Linux?|epoll|select|fork|pthread|B
+SHORT|Giao thuc phan giai ten mien thanh dia chi IP la gi?|DNS
+SHORT|Cong mac dinh cua giao thuc DNS la bao nhieu?|53
+SHORT|Dia chi IPv4 loopback cua may cuc bo la gi?|127.0.0.1
+SHORT|Giao thuc nao gui tin nhan theo dang datagram khong ket noi?|UDP
+SHORT|Lenh nao dung de kiem tra ket noi mang toi mot host qua ICMP?|ping
+SHORT|Trong TCP, bat tay may buoc duoc thuc hien khi thiet lap ket noi? (nhap so)|3
