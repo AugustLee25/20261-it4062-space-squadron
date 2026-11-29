@@ -76,3 +76,19 @@ Match *match_at(int idx) {
     if (idx < 0 || idx >= MAX_MATCHES) return NULL;
     return matches[idx].used ? &matches[idx] : NULL;
 }
+
+const char *match_check_winner(const Match *m) {
+    int alive_a = 0, alive_b = 0;
+    for (int k = 0; k < m->ship_count; k++) {
+        if (!m->ships[k].alive) continue;
+        if (strcmp(m->ships[k].team, m->team_a) == 0) alive_a++;
+        else if (strcmp(m->ships[k].team, m->team_b) == 0) alive_b++;
+    }
+    if (alive_a == 0) return m->team_b;
+    if (alive_b == 0) return m->team_a;
+    return NULL;
+}
+
+void match_end(Match *m) {
+    if (m) memset(m, 0, sizeof(Match));
+}

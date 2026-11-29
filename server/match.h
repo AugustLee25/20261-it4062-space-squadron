@@ -40,5 +40,7 @@ Match *match_find_by_user(const char *user);
 Match *match_find_by_team(const char *team);
 Match *match_at(int idx);
 Ship *match_find_ship(Match *m, const char *user);
+const char *match_check_winner(const Match *m);
+void match_end(Match *m);
 
 #endif

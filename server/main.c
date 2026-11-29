@@ -953,6 +953,15 @@ static void cmd_attack(ClientSlot *cli, int n, const char *target_user, const ch
         snprintf(evt, sizeof(evt), "EVT SHIP_DESTROYED %s", tgt->user);
         notify_match(m, evt);
         log_event("BATTLE", evt);
+
+        const char *winner = match_check_winner(m);
+        if (winner) {
+            snprintf(evt, sizeof(evt), "EVT MATCH_END %d winner=%s", m->id, winner);
+            notify_match(m, evt);
+            log_event("MATCH", evt);
+            chest_clear_match(m->id);
+            match_end(m);
+        }
     }
 }
 
