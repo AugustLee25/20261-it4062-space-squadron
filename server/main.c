@@ -9,10 +9,12 @@
 #include <signal.h>
 
 #include "auth.h"
+#include "chest.h"
 #include "framing.h"
 #include "logger.h"
 #include "protocol.h"
 #include "team.h"
+#include "match.h"
 
 typedef struct {
     int fd;
@@ -564,6 +566,418 @@ static void check_expired_requests(void) {
     }
 }
 
+/* ===================== TRAN DAU ===================== */
+
+/* Tim loi thach dau DA DUOC CHAP NHAN ma doi "team" tham gia (gui hoac nhan) */
+static Challenge *find_accepted_challenge(const char *team) {
+    for (int i = 0; i < MAX_CHALLENGES; i++) {
+        Challenge *c = challenge_at(i);
+        if (c && c->accepted &&
+            (strcmp(c->from_team, team) == 0 || strcmp(c->to_team, team) == 0)) {
+            return c;
+        }
+    }
+    return NULL;
+}
+
+/* Gui 1 dong toi moi nguoi choi trong tran */
+static void notify_match(const Match *m, const char *msg) {
+    for (int k = 0; k < m->ship_count; k++) {
+        send_to_user(m->ships[k].user, msg);
+    }
+}
+
+/* START (doi truong, sau khi loi thach dau da duoc chap nhan) */
+static void cmd_start(ClientSlot *cli) {
+    Team *my_team = team_find_by_member(cli->username);
+    if (!my_team) {
+        send_team_err(cli->fd, TEAM_ERR_NOT_IN_TEAM);
+        return;
+    }
+    if (!team_is_captain(my_team, cli->username)) {
+        send_team_err(cli->fd, TEAM_ERR_NOT_CAPTAIN);
+        return;
+    }
+    if (match_find_by_team(my_team->name)) {
+        send_line(cli->fd, "ERR 412 your team is already in a match");
+        return;
+    }
+    Challenge *c = find_accepted_challenge(my_team->name);
+    if (!c) {
+        send_line(cli->fd, "ERR 412 no accepted challenge");
+        return;
+    }
+
+    /* Doi A = doi gui thach dau, doi B = doi nhan */
+    Team *a = team_find(c->from_team);
+    Team *b = team_find(c->to_team);
+    if (!a || !b) {
+        challenge_remove(c);
+        send_line(cli->fd, "ERR 404 opponent team not found");
+        return;
+    }
+    if (match_find_by_team(a->name) || match_find_by_team(b->name)) {
+        send_line(cli->fd, "ERR 412 opponent team is already in a match");
+        return;
+    }
+
+    Match *m = match_create(a, b);
+    if (!m) {
+        send_line(cli->fd, "ERR 500 server is full");
+        return;
+    }
+    challenge_remove(c);
+    req_clear_team(a->name); /* huy cac yeu cau / loi moi vao doi dang cho */
+    req_clear_team(b->name);
+
+    char msg[128];
+    snprintf(msg, sizeof(msg), "EVT MATCH_START %d %s %s", m->id, m->team_a, m->team_b);
+    notify_match(m, msg);
+    snprintf(msg, sizeof(msg), "match %d started: %s vs %s", m->id, m->team_a, m->team_b);
+    log_event("MATCH", msg);
+
+    char resp[64];
+    snprintf(resp, sizeof(resp), "OK START %d", m->id);
+    send_line(cli->fd, resp);
+}
+
+/* STATUS: xem tau cua minh */
+static void cmd_status(ClientSlot *cli) {
+    Match *m = match_find_by_user(cli->username);
+    if (!m) {
+        send_line(cli->fd, "ERR 412 you are not in a match");
+        return;
+    }
+    Ship *s = match_find_ship(m, cli->username);
+
+    char resp[256];
+    snprintf(resp, sizeof(resp),
+             "OK STATUS hp=%d armor=%d,%d coin=%d ammo=%d lasers=%d laser_power=%d missiles=%d",
+             s->hp, s->armor[0], s->armor[1], s->coin, s->ammo,
+             s->lasers, s->laser_power, s->missiles);
+    send_line(cli->fd, resp);
+}
+
+/* SHIPS: xem moi tau trong tran, dang "<user>:<team>:<hp>:<tong_armor>:<alive|dead>" */
+static void cmd_ships(ClientSlot *cli) {
+    Match *m = match_find_by_user(cli->username);
+    if (!m) {
+        send_line(cli->fd, "ERR 412 you are not in a match");
+        return;
+    }
+
+    char resp[BUF_SIZE];
+    int pos = snprintf(resp, sizeof(resp), "OK SHIPS");
+    for (int k = 0; k < m->ship_count && pos < (int)sizeof(resp); k++) {
+        const Ship *s = &m->ships[k];
+        int armor = 0;
+        for (int l = 0; l < MAX_ARMOR_LAYERS; l++) armor += s->armor[l];
+        pos += snprintf(resp + pos, sizeof(resp) - pos, " %s:%s:%d:%d:%s",
+                        s->user, s->team, s->hp, armor, s->alive ? "alive" : "dead");
+    }
+    send_line(cli->fd, resp);
+}
+
+/* Tha ruong ngau nhien cho cac tran dang dien ra */
+static void check_chest_spawns(void) {
+    time_t now = time(NULL);
+    for (int i = 0; i < MAX_MATCHES; i++) {
+        Match *m = match_at(i);
+        if (!m || now - m->last_chest_at < CHEST_SPAWN_SEC) continue;
+
+        m->last_chest_at = now;
+        Chest *c = chest_spawn(m->id);
+        if (!c) continue;
+
+        char msg[BUF_SIZE];
+        if (c->is_mcq) {
+            snprintf(msg, sizeof(msg), "EVT CHEST %d %s MCQ %s|%s|%s|%s|%s",
+                     c->id, chest_tier_name(c->tier),
+                     c->question, c->opt_a, c->opt_b, c->opt_c, c->opt_d);
+        } else {
+            snprintf(msg, sizeof(msg), "EVT CHEST %d %s SHORT %s",
+                     c->id, chest_tier_name(c->tier), c->question);
+        }
+        notify_match(m, msg);
+
+        char logmsg[128];
+        snprintf(logmsg, sizeof(logmsg), "match %d spawned %s chest #%d",
+                 m->id, chest_tier_name(c->tier), c->id);
+        log_event("CHEST", logmsg);
+    }
+}
+
+/* OPEN_CHEST <chest_id> <dap_an>* */
+static void cmd_open_chest(ClientSlot *cli, const char *raw_line) {
+    int chest_id = 0;
+    int offset = 0;
+    if (sscanf(raw_line, "OPEN_CHEST %d %n", &chest_id, &offset) < 1 ||
+        offset == 0 || raw_line[offset] == '\0') {
+        send_line(cli->fd, "ERR 400 usage: OPEN_CHEST <chest_id> <answer>");
+        return;
+    }
+
+    Match *m = match_find_by_user(cli->username);
+    if (!m) {
+        send_line(cli->fd, "ERR 412 you are not in a match");
+        return;
+    }
+    Ship *s = match_find_ship(m, cli->username);
+    if (!s->alive) {
+        send_line(cli->fd, "ERR 412 ship is destroyed");
+        return;
+    }
+
+    Chest *c = chest_find(chest_id, m->id);
+    if (!c) {
+        send_line(cli->fd, "ERR 404 chest not found");
+        return;
+    }
+
+    int rc = chest_answer(c, raw_line + offset);
+    if (rc == CHEST_ERR_TAKEN) {
+        send_line(cli->fd, "ERR 434 chest already opened");
+        return;
+    }
+    if (rc == CHEST_ERR_WRONG) {
+        send_line(cli->fd, "ERR 433 wrong answer");
+        return;
+    }
+
+    s->coin += c->coin;
+
+    char resp[128];
+    snprintf(resp, sizeof(resp), "OK OPEN_CHEST %d coin=%d total=%d", c->id, c->coin, s->coin);
+    send_line(cli->fd, resp);
+
+    char evt[128];
+    snprintf(evt, sizeof(evt), "EVT CHEST_OPENED %d %s %d", c->id, cli->username, c->coin);
+    notify_match(m, evt);
+
+    char logmsg[128];
+    snprintf(logmsg, sizeof(logmsg), "%s opened chest #%d (+%d coin)", cli->username, c->id, c->coin);
+    log_event("CHEST", logmsg);
+}
+
+/* BUY <vat_pham> [so_luong_hoac_vi_tri] */
+static void cmd_buy(ClientSlot *cli, int n, const char *item, const char *arg2) {
+    if (n < 2) {
+        send_line(cli->fd, "ERR 400 usage: BUY <item> [qty|slot]");
+        return;
+    }
+    Match *m = match_find_by_user(cli->username);
+    if (!m) {
+        send_line(cli->fd, "ERR 412 you are not in a match");
+        return;
+    }
+    Ship *s = match_find_ship(m, cli->username);
+    if (!s->alive) {
+        send_line(cli->fd, "ERR 412 ship is destroyed");
+        return;
+    }
+
+    int param = (n >= 3) ? atoi(arg2) : 1;
+    if (strcmp(item, "AMMO_30MM") == 0) {
+        if (param <= 0) { send_line(cli->fd, "ERR 400 invalid quantity"); return; }
+        int cost = param * PRICE_AMMO_30MM;
+        if (s->coin < cost) { send_line(cli->fd, "ERR 430 not enough coin"); return; }
+        s->coin -= cost;
+        s->ammo += param * AMMO_CRATE_SIZE;
+    } else if (strcmp(item, "LASER") == 0) {
+        if (1 + s->lasers >= MAX_CANNONS) {
+            send_line(cli->fd, "ERR 431 cannon limit reached");
+            return;
+        }
+        if (s->coin < PRICE_LASER) { send_line(cli->fd, "ERR 430 not enough coin"); return; }
+        s->coin -= PRICE_LASER;
+        s->lasers++;
+    } else if (strcmp(item, "LASER_POWER") == 0) {
+        if (param <= 0) { send_line(cli->fd, "ERR 400 invalid quantity"); return; }
+        int cost = param * PRICE_LASER_POWER;
+        if (s->coin < cost) { send_line(cli->fd, "ERR 430 not enough coin"); return; }
+        s->coin -= cost;
+        s->laser_power += param * LASER_POWER_SHOTS;
+    } else if (strcmp(item, "MISSILE") == 0) {
+        if (param <= 0) { send_line(cli->fd, "ERR 400 invalid quantity"); return; }
+        if (s->missiles + param > MAX_MISSILES) {
+            send_line(cli->fd, "ERR 431 missile limit reached");
+            return;
+        }
+        int cost = param * PRICE_MISSILE;
+        if (s->coin < cost) { send_line(cli->fd, "ERR 430 not enough coin"); return; }
+        s->coin -= cost;
+        s->missiles += param;
+    } else if (strcmp(item, "ARMOR_BASIC") == 0 || strcmp(item, "ARMOR_ENHANCED") == 0) {
+        int is_enh = (strcmp(item, "ARMOR_ENHANCED") == 0);
+        int cost = is_enh ? PRICE_ARMOR_ENHANCED : PRICE_ARMOR_BASIC;
+        int val = is_enh ? ARMOR_ENHANCED_VAL : ARMOR_BASIC_VAL;
+
+        int slot = -1;
+        if (n >= 3) {
+            int p = atoi(arg2);
+            if (p != 1 && p != 2) { send_line(cli->fd, "ERR 400 armor slot must be 1 or 2"); return; }
+            slot = p - 1;
+        } else {
+            if (s->armor[0] == 0) slot = 0;
+            else if (s->armor[1] == 0) slot = 1;
+            else {
+                send_line(cli->fd, "ERR 431 armor slots full, specify slot 1 or 2");
+                return;
+            }
+        }
+        if (s->coin < cost) { send_line(cli->fd, "ERR 430 not enough coin"); return; }
+        s->coin -= cost;
+        s->armor[slot] = val;
+    } else {
+        send_line(cli->fd, "ERR 400 unknown item");
+        return;
+    }
+
+    char resp[128];
+    snprintf(resp, sizeof(resp), "OK BUY %s coin=%d", item, s->coin);
+    send_line(cli->fd, resp);
+    log_event("SHOP", resp);
+}
+
+/* REPAIR <so_hp> */
+static void cmd_repair(ClientSlot *cli, int n, const char *arg1) {
+    if (n < 2) {
+        send_line(cli->fd, "ERR 400 usage: REPAIR <hp>");
+        return;
+    }
+    Match *m = match_find_by_user(cli->username);
+    if (!m) {
+        send_line(cli->fd, "ERR 412 you are not in a match");
+        return;
+    }
+    Ship *s = match_find_ship(m, cli->username);
+    if (!s->alive) {
+        send_line(cli->fd, "ERR 412 ship is destroyed");
+        return;
+    }
+
+    int amt = atoi(arg1);
+    if (amt <= 0) {
+        send_line(cli->fd, "ERR 400 invalid hp amount");
+        return;
+    }
+    int missing = INIT_HP - s->hp;
+    if (amt > missing) amt = missing;
+    int cost = amt * REPAIR_COST_PER_HP;
+    if (s->coin < cost) {
+        send_line(cli->fd, "ERR 430 not enough coin");
+        return;
+    }
+    s->coin -= cost;
+    s->hp += amt;
+
+    char resp[128];
+    snprintf(resp, sizeof(resp), "OK REPAIR hp=%d coin=%d", s->hp, s->coin);
+    send_line(cli->fd, resp);
+    log_event("SHOP", resp);
+}
+
+/* ATTACK <target_user> <CANNON|LASER|MISSILE> */
+static void cmd_attack(ClientSlot *cli, int n, const char *target_user, const char *weapon) {
+    if (n < 3) {
+        send_line(cli->fd, "ERR 400 usage: ATTACK <target_user> <CANNON|LASER|MISSILE>");
+        return;
+    }
+    Match *m = match_find_by_user(cli->username);
+    if (!m) {
+        send_line(cli->fd, "ERR 412 you are not in a match");
+        return;
+    }
+    Ship *att = match_find_ship(m, cli->username);
+    if (!att->alive) {
+        send_line(cli->fd, "ERR 412 ship is destroyed");
+        return;
+    }
+    Ship *tgt = match_find_ship(m, target_user);
+    if (!tgt || strcmp(tgt->team, att->team) == 0 || !tgt->alive) {
+        send_line(cli->fd, "ERR 435 invalid target");
+        return;
+    }
+
+    int dam = 0;
+    if (strcmp(weapon, "CANNON") == 0) {
+        if (att->ammo < 1) { send_line(cli->fd, "ERR 432 out of ammo"); return; }
+        att->ammo--;
+        dam = DAM_30MM;
+    } else if (strcmp(weapon, "LASER") == 0) {
+        if (att->lasers < 1 || att->laser_power < 1) {
+            send_line(cli->fd, "ERR 432 no laser or power");
+            return;
+        }
+        att->laser_power--;
+        dam = DAM_LASER;
+    } else if (strcmp(weapon, "MISSILE") == 0) {
+        if (att->missiles < 1) { send_line(cli->fd, "ERR 432 out of missiles"); return; }
+        att->missiles--;
+        dam = DAM_MISSILE;
+    } else {
+        send_line(cli->fd, "ERR 400 unknown weapon");
+        return;
+    }
+
+    int rem = dam;
+    for (int l = MAX_ARMOR_LAYERS - 1; l >= 0 && rem > 0; l--) {
+        if (tgt->armor[l] > 0) {
+            int absorb = (tgt->armor[l] >= rem) ? rem : tgt->armor[l];
+            tgt->armor[l] -= absorb;
+            rem -= absorb;
+        }
+    }
+    if (rem > 0) {
+        tgt->hp -= rem;
+        if (tgt->hp <= 0) {
+            tgt->hp = 0;
+            tgt->alive = 0;
+        }
+    }
+
+    int total_armor = 0;
+    for (int l = 0; l < MAX_ARMOR_LAYERS; l++) total_armor += tgt->armor[l];
+
+    char resp[128];
+    snprintf(resp, sizeof(resp), "OK ATTACK %s dam=%d", tgt->user, dam);
+    send_line(cli->fd, resp);
+
+    char evt[192];
+    snprintf(evt, sizeof(evt), "EVT HIT %s %s %s %d hp=%d armor=%d",
+             att->user, tgt->user, weapon, dam, tgt->hp, total_armor);
+    notify_match(m, evt);
+    log_event("BATTLE", evt);
+
+    if (!tgt->alive) {
+        snprintf(evt, sizeof(evt), "EVT SHIP_DESTROYED %s", tgt->user);
+        notify_match(m, evt);
+        log_event("BATTLE", evt);
+
+        const char *winner = match_check_winner(m);
+        if (winner) {
+            snprintf(evt, sizeof(evt), "EVT MATCH_END %d winner=%s", m->id, winner);
+            notify_match(m, evt);
+            log_event("MATCH", evt);
+            chest_clear_match(m->id);
+            match_end(m);
+        }
+    }
+}
+
+/* Cac lenh lam thay doi doi / thach dau: khong duoc dung khi dang trong tran */
+static int is_blocked_in_match(const char *cmd) {
+    static const char *blocked[] = {
+        CMD_TEAM_DELETE, CMD_TEAM_LEAVE, CMD_TEAM_KICK,
+        CMD_TEAM_INVITE, CMD_TEAM_APPROVE, CMD_TEAM_REJECT,
+        CMD_CHALLENGE, CMD_CHALLENGE_ACCEPT, CMD_CHALLENGE_DECLINE,
+    };
+    for (size_t i = 0; i < sizeof(blocked) / sizeof(blocked[0]); i++) {
+        if (strcmp(cmd, blocked[i]) == 0) return 1;
+    }
+    return 0;
+}
+
 /* ======================================================= */
 
 static void handle_line(ClientSlot *cli, const char *line) {
@@ -595,7 +1009,9 @@ static void handle_line(ClientSlot *cli, const char *line) {
             send_line(fd, "ERR invalid credentials");
         }
     } else if (strcmp(cmd, CMD_LOGOUT) == 0) {
-        if (cli->logged_in) {
+        if (cli->logged_in && match_find_by_user(cli->username)) {
+            send_line(fd, "ERR 412 cannot logout during a match");
+        } else if (cli->logged_in) {
             leave_current_team(cli->username);
             req_clear_user(cli->username);
             cli->logged_in = 0;
@@ -612,6 +1028,8 @@ static void handle_line(ClientSlot *cli, const char *line) {
         char resp[64];
         snprintf(resp, sizeof(resp), "OK user:%s", cli->username);
         send_line(fd, resp);
+    } else if (is_blocked_in_match(cmd) && match_find_by_user(cli->username)) {
+        send_line(fd, "ERR 412 not allowed during a match");
     } else if (strcmp(cmd, CMD_TEAM_CREATE) == 0) {
         cmd_team_create(cli, n, arg1);
     } else if (strcmp(cmd, CMD_TEAM_LIST) == 0) {
@@ -642,6 +1060,20 @@ static void handle_line(ClientSlot *cli, const char *line) {
         cmd_challenge_accept(cli, n, arg1);
     } else if (strcmp(cmd, CMD_CHALLENGE_DECLINE) == 0) {
         cmd_challenge_decline(cli, n, arg1);
+    } else if (strcmp(cmd, CMD_START) == 0) {
+        cmd_start(cli);
+    } else if (strcmp(cmd, CMD_STATUS) == 0) {
+        cmd_status(cli);
+    } else if (strcmp(cmd, CMD_SHIPS) == 0) {
+        cmd_ships(cli);
+    } else if (strcmp(cmd, CMD_OPEN_CHEST) == 0) {
+        cmd_open_chest(cli, line);
+    } else if (strcmp(cmd, CMD_BUY) == 0) {
+        cmd_buy(cli, n, arg1, arg2);
+    } else if (strcmp(cmd, CMD_REPAIR) == 0) {
+        cmd_repair(cli, n, arg1);
+    } else if (strcmp(cmd, CMD_ATTACK) == 0) {
+        cmd_attack(cli, n, arg1, arg2);
     } else {
         char resp[BUF_SIZE];
         snprintf(resp, sizeof(resp), "ERR unknown command: %s", line);
@@ -686,6 +1118,8 @@ int main(int argc, char *argv[]) {
 
     auth_init();
     team_init();
+    match_init();
+    chest_init();
     printf("Server listening on port %d...\n", port);
     log_event("SERVER", "Started listening");
 
@@ -708,6 +1142,7 @@ int main(int argc, char *argv[]) {
             break;
         }
         check_expired_requests();
+        check_chest_spawns();
 
         if (FD_ISSET(listen_fd, &readfds)) {
             int cfd = accept(listen_fd, NULL, NULL);
@@ -735,7 +1170,8 @@ int main(int argc, char *argv[]) {
             char tmp[BUF_SIZE];
             ssize_t n = recv(cfd, tmp, sizeof(tmp), 0);
             if (n <= 0) {
-                if (clients[i].logged_in) {
+                /* Dang trong tran thi giu nguyen doi va tau (co the dang nhap lai) */
+                if (clients[i].logged_in && !match_find_by_user(clients[i].username)) {
                     leave_current_team(clients[i].username);
                     req_clear_user(clients[i].username);
                 }
@@ -748,7 +1184,8 @@ int main(int argc, char *argv[]) {
             }
 
             if (lb_append(&clients[i].lb, tmp, (int)n) < 0) {
-                if (clients[i].logged_in) {
+                /* Dang trong tran thi giu nguyen doi va tau (co the dang nhap lai) */
+                if (clients[i].logged_in && !match_find_by_user(clients[i].username)) {
                     leave_current_team(clients[i].username);
                     req_clear_user(clients[i].username);
                 }

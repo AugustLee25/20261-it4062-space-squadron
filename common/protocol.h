@@ -66,6 +66,16 @@
 #define CMD_CHALLENGE_ACCEPT  "CHALLENGE_ACCEPT"
 #define CMD_CHALLENGE_DECLINE "CHALLENGE_DECLINE"
 
+/* Lenh trong tran */
+#define CMD_START      "START"
+#define CMD_STATUS     "STATUS"
+#define CMD_SHIPS      "SHIPS"
+#define CMD_OPEN_CHEST "OPEN_CHEST"
+#define CMD_BUY        "BUY"
+#define CMD_REPAIR     "REPAIR"
+#define CMD_ATTACK     "ATTACK"
+
 #define REQUEST_TIMEOUT_SEC 120
+#define CHEST_SPAWN_SEC     15
 
 #endif
