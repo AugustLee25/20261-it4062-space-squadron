@@ -76,31 +76,31 @@ Rương xuất hiện ngẫu nhiên. Người chơi trả lời câu hỏi (tr�
 ## ✅ Danh sách chức năng & thang điểm 
 
 ### Phần 1: Hạ tầng mạng & quản lý
-- [ ] Xử lý truyền dòng – 1đ
-- [ ] Cài đặt cơ chế vào/ra socket trên server – 2đ
-- [ ] Đăng ký và quản lý tài khoản – 2đ
-- [ ] Đăng nhập và quản lý phiên – 2đ
-- [ ] Kiểm soát quyền truy cập – 2đ
-- [ ] Tạo đội chơi – 1đ
-- [ ] Xóa đội chơi – 1đ
-- [ ] Liệt kê danh sách đội chơi – 1đ
-- [ ] Liệt kê danh sách thành viên trong đội – 1đ
-- [ ] Yêu cầu tham gia một đội và phê duyệt – 2đ
-- [ ] Mời tham gia vào đội và phê duyệt – 2đ
-- [ ] Rời đội – 1đ
-- [ ] Xóa thành viên khỏi đội – 1đ
+- [x] Xử lý truyền dòng – 1đ
+- [x] Cài đặt cơ chế vào/ra socket trên server – 2đ
+- [x] Đăng ký và quản lý tài khoản – 2đ
+- [x] Đăng nhập và quản lý phiên – 2đ
+- [x] Kiểm soát quyền truy cập – 2đ
+- [x] Tạo đội chơi – 1đ
+- [x] Xóa đội chơi – 1đ
+- [x] Liệt kê danh sách đội chơi – 1đ
+- [x] Liệt kê danh sách thành viên trong đội – 1đ
+- [x] Yêu cầu tham gia một đội và phê duyệt – 2đ
+- [x] Mời tham gia vào đội và phê duyệt – 2đ
+- [x] Rời đội – 1đ
+- [x] Xóa thành viên khỏi đội – 1đ
 
 ### Phần 2: Gameplay
-- [ ] Gửi/chấp nhận lời thách đấu – 2đ
-- [ ] Bắt đầu cuộc chơi – 1đ
-- [ ] Thả rương kho báu – 2đ
-- [ ] Mở rương kho báu – 2đ
-- [ ] Mua giáp trang bị – 2đ
-- [ ] Mua vũ khí trang bị – 4đ
-- [ ] Tấn công – 4đ
-- [ ] Sửa chữa tàu – 1đ
-- [ ] Xác định kết quả cuộc chơi – 1đ
-- [ ] Ghi log hoạt động – 1đ
+- [x] Gửi/chấp nhận lời thách đấu – 2đ
+- [x] Bắt đầu cuộc chơi – 1đ
+- [x] Thả rương kho báu – 2đ
+- [x] Mở rương kho báu – 2đ
+- [x] Mua giáp trang bị – 2đ
+- [x] Mua vũ khí trang bị – 4đ
+- [x] Tấn công – 4đ
+- [x] Sửa chữa tàu – 1đ
+- [x] Xác định kết quả cuộc chơi – 1đ
+- [x] Ghi log hoạt động – 1đ
 
 ## 🏗️ Kiến trúc dự kiến
 
@@ -150,12 +150,11 @@ Rương xuất hiện ngẫu nhiên. Người chơi trả lời câu hỏi (tr�
 | 6 | Cửa hàng, tấn công, sửa tàu, xác định kết quả |
 | 7 | Ghi log, kiểm thử, hoàn thiện báo cáo |
 
-## 🚀 Hướng dẫn build & chạy (dự kiến)
+## 🚀 Hướng dẫn build & chạy
 
 ```bash
-make            # Biên dịch server và client
-./server <port>
-./client <server_ip> <port>
+make                        # Biên dịch server_bin và client_bin
+./server_bin 9999           # Chạy server (mặc định cổng 9999)
+./client_bin 127.0.0.1 9999 # Chạy client (gõ HELP để xem lệnh)
+python3 tests/test_all.py   # Chạy bộ kiểm thử tự động
 ```
-
-*Sẽ cập nhật chi tiết khi có mã nguồn.*
