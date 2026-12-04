@@ -13,5 +13,6 @@ typedef struct {
 void auth_init(void);
 int auth_register(const char *user, const char *pass);
 int auth_verify(const char *user, const char *pass);
+void auth_record_result(const char *user, int won);
 
 #endif

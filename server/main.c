@@ -956,6 +956,10 @@ static void cmd_attack(ClientSlot *cli, int n, const char *target_user, const ch
 
         const char *winner = match_check_winner(m);
         if (winner) {
+            for (int k = 0; k < m->ship_count; k++) {
+                auth_record_result(m->ships[k].user,
+                                   strcmp(m->ships[k].team, winner) == 0);
+            }
             snprintf(evt, sizeof(evt), "EVT MATCH_END %d winner=%s", m->id, winner);
             notify_match(m, evt);
             log_event("MATCH", evt);
@@ -1025,8 +1029,12 @@ static void handle_line(ClientSlot *cli, const char *line) {
         log_event("ACCESS", "Denied unauthenticated command");
         send_line(fd, "ERR unauthorized: login required");
     } else if (strcmp(cmd, CMD_WHOAMI) == 0) {
-        char resp[64];
-        snprintf(resp, sizeof(resp), "OK user:%s", cli->username);
+        Team *t = team_find_by_member(cli->username);
+        const char *st = match_find_by_user(cli->username) ? "IN_MATCH"
+                         : (t ? "IN_TEAM" : "LOBBY");
+        char resp[128];
+        snprintf(resp, sizeof(resp), "OK WHOAMI user=%s state=%s team=%s",
+                 cli->username, st, t ? t->name : "-");
         send_line(fd, resp);
     } else if (is_blocked_in_match(cmd) && match_find_by_user(cli->username)) {
         send_line(fd, "ERR 412 not allowed during a match");

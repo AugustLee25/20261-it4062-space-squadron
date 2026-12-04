@@ -54,3 +54,18 @@ int auth_verify(const char *user, const char *pass) {
     if (idx < 0) return 0;
     return strcmp(accounts[idx].password, pass) == 0;
 }
+
+void auth_record_result(const char *user, int won) {
+    int idx = find_account(user);
+    if (idx < 0) return;
+    if (won) accounts[idx].wins++;
+    else accounts[idx].losses++;
+
+    FILE *f = fopen(ACCOUNTS_FILE, "w");
+    if (!f) return;
+    for (int i = 0; i < account_count; i++) {
+        fprintf(f, "%s:%s:%d:%d\n", accounts[i].username,
+                accounts[i].password, accounts[i].wins, accounts[i].losses);
+    }
+    fclose(f);
+}
