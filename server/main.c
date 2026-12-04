@@ -20,6 +20,7 @@ typedef struct {
     int fd;
     int logged_in;
     char username[32];
+    char addr[32];
     LineBuffer lb;
 } ClientSlot;
 
@@ -989,6 +990,7 @@ static void handle_line(ClientSlot *cli, const char *line) {
     char cmd[32], arg1[64], arg2[64];
     int n = sscanf(line, "%31s %63s %63s", cmd, arg1, arg2);
     if (n <= 0) return;
+    log_request(cli->addr, cli->logged_in ? cli->username : "-", line);
 
     if (strcmp(cmd, CMD_PING) == 0) {
         send_line(fd, "PONG");
@@ -1153,7 +1155,9 @@ int main(int argc, char *argv[]) {
         check_chest_spawns();
 
         if (FD_ISSET(listen_fd, &readfds)) {
-            int cfd = accept(listen_fd, NULL, NULL);
+            struct sockaddr_in caddr;
+            socklen_t clen = sizeof(caddr);
+            int cfd = accept(listen_fd, (struct sockaddr *)&caddr, &clen);
             if (cfd >= 0) {
                 int added = 0;
                 for (int i = 0; i < MAX_CLIENTS; i++) {
@@ -1161,8 +1165,10 @@ int main(int argc, char *argv[]) {
                         clients[i].fd = cfd;
                         clients[i].logged_in = 0;
                         clients[i].username[0] = '\0';
+                        snprintf(clients[i].addr, sizeof(clients[i].addr), "%s:%d",
+                                 inet_ntoa(caddr.sin_addr), ntohs(caddr.sin_port));
                         lb_init(&clients[i].lb);
-                        log_event("CONN", "Client connected");
+                        log_event("CONN", clients[i].addr);
                         added = 1;
                         break;
                     }
