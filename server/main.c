@@ -1010,18 +1010,27 @@ static void handle_line(ClientSlot *cli, const char *line) {
                 send_line(fd, "ERR 400 invalid username or password");
             }
         }
-    } else if (strcmp(cmd, CMD_LOGIN) == 0 && n == 3) {
-        if (cli->logged_in) {
-            send_line(fd, "ERR already logged in");
+    } else if (strcmp(cmd, CMD_LOGIN) == 0) {
+        if (n != 3) {
+            send_line(fd, "ERR 400 usage: LOGIN <user> <pass>");
+        } else if (cli->logged_in) {
+            send_line(fd, "ERR 412 already logged in");
         } else if (is_user_online(arg1)) {
-            send_line(fd, "ERR account already online");
-        } else if (auth_verify(arg1, arg2)) {
-            cli->logged_in = 1;
-            snprintf(cli->username, sizeof(cli->username), "%.31s", arg1);
-            log_event("AUTH", "User logged in");
-            send_line(fd, "OK login success");
+            send_line(fd, "ERR 410 account already online");
         } else {
-            send_line(fd, "ERR invalid credentials");
+            int rc = auth_login(arg1, arg2);
+            if (rc == AUTH_OK) {
+                cli->logged_in = 1;
+                snprintf(cli->username, sizeof(cli->username), "%.31s", arg1);
+                log_event("AUTH", "User logged in");
+                char resp[64];
+                snprintf(resp, sizeof(resp), "OK LOGIN %s", cli->username);
+                send_line(fd, resp);
+            } else if (rc == AUTH_ERR_NO_USER) {
+                send_line(fd, "ERR 404 account not found");
+            } else {
+                send_line(fd, "ERR 420 wrong password");
+            }
         }
     } else if (strcmp(cmd, CMD_LOGOUT) == 0) {
         if (cli->logged_in && match_find_by_user(cli->username)) {
@@ -1032,13 +1041,13 @@ static void handle_line(ClientSlot *cli, const char *line) {
             cli->logged_in = 0;
             cli->username[0] = '\0';
             log_event("AUTH", "User logged out");
-            send_line(fd, "OK logged out");
+            send_line(fd, "OK LOGOUT");
         } else {
-            send_line(fd, "ERR not logged in");
+            send_line(fd, "ERR 401 not logged in");
         }
     } else if (!cli->logged_in) {
         log_event("ACCESS", "Denied unauthenticated command");
-        send_line(fd, "ERR unauthorized: login required");
+        send_line(fd, "ERR 401 login required");
     } else if (strcmp(cmd, CMD_WHOAMI) == 0) {
         Team *t = team_find_by_member(cli->username);
         const char *st = match_find_by_user(cli->username) ? "IN_MATCH"

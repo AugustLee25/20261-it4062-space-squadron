@@ -56,6 +56,14 @@ int auth_verify(const char *user, const char *pass) {
     return strcmp(accounts[idx].password, pass) == 0;
 }
 
+/* Kiem tra dang nhap, phan biet "khong co tai khoan" va "sai mat khau" */
+int auth_login(const char *user, const char *pass) {
+    int idx = find_account(user);
+    if (idx < 0) return AUTH_ERR_NO_USER;
+    if (strcmp(accounts[idx].password, pass) != 0) return AUTH_ERR_WRONG_PW;
+    return AUTH_OK;
+}
+
 void auth_record_result(const char *user, int won) {
     int idx = find_account(user);
     if (idx < 0) return;
