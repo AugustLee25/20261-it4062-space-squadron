@@ -36,7 +36,7 @@ def send_cmd(s, cmd):
             break
         buf += chunk
         for line in buf.splitlines():
-            if line.startswith("OK") or line.startswith("ERR") or line == "PONG":
+            if line.startswith("OK") or line.startswith("ERR"):
                 return buf.strip()
     return buf.strip()
 
@@ -57,7 +57,7 @@ def main():
         s0.sendall(b"NG\nPING\n")
         time.sleep(0.05)
         r0 = s0.recv(4096).decode().strip().splitlines()
-        assert r0 == ["PONG", "PONG"], f"Framing failed: {r0}"
+        assert r0 == ["OK PONG", "OK PONG"], f"Framing failed: {r0}"
         print("[PASS] 1. TCP stream framing (split & pipelined)")
 
         # 2. Auth, RBAC & Duplicate login
