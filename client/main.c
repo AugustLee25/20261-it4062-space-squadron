@@ -10,6 +10,18 @@
 #include "framing.h"
 #include "protocol.h"
 
+static void print_help(void) {
+    printf("=== DANH SACH LENH ===\n"
+           "  REGISTER <u> <p> | LOGIN <u> <p> | LOGOUT | WHOAMI\n"
+           "  TEAM_CREATE <t> | TEAM_LIST | TEAM_MEMBERS <t> | TEAM_DELETE | TEAM_LEAVE\n"
+           "  TEAM_JOIN <t> | TEAM_APPROVE <u> | TEAM_REJECT <u> | TEAM_KICK <u>\n"
+           "  TEAM_INVITE <u> | INVITE_ACCEPT <t> | INVITE_DECLINE <t>\n"
+           "  CHALLENGE <t> | CHALLENGE_ACCEPT <t> | CHALLENGE_DECLINE <t> | START\n"
+           "  STATUS | SHIPS | OPEN_CHEST <id> <dap_an> | REPAIR <hp>\n"
+           "  BUY <AMMO_30MM|LASER|LASER_POWER|MISSILE|ARMOR_BASIC|ARMOR_ENHANCED> [qty]\n"
+           "  ATTACK <user> <CANNON|LASER|MISSILE> | HELP | QUIT\n");
+}
+
 int main(int argc, char *argv[]) {
     const char *ip = (argc > 1) ? argv[1] : "127.0.0.1";
     int port = (argc > 2) ? atoi(argv[2]) : DEFAULT_PORT;
@@ -36,7 +48,7 @@ int main(int argc, char *argv[]) {
         return 1;
     }
 
-    printf("Da ket noi toi %s:%d (go lenh hoac QUIT de thoat)\n", ip, port);
+    printf("Da ket noi toi %s:%d (go HELP de xem lenh, QUIT de thoat)\n", ip, port);
 
     LineBuffer lb;
     lb_init(&lb);
@@ -55,6 +67,10 @@ int main(int argc, char *argv[]) {
             if (!fgets(input, sizeof(input), stdin)) break;
             input[strcspn(input, "\r\n")] = '\0';
             if (strcmp(input, "QUIT") == 0) break;
+            if (strcmp(input, "HELP") == 0) {
+                print_help();
+                continue;
+            }
             if (strlen(input) > 0 && send_line(sockfd, input) < 0) break;
         }
 
@@ -68,7 +84,9 @@ int main(int argc, char *argv[]) {
             if (lb_append(&lb, tmp, (int)n) < 0) break;
             char line[BUF_SIZE];
             while (lb_pop_line(&lb, line, sizeof(line)) == 1) {
-                printf("[Server] %s\n", line);
+                if (strncmp(line, "EVT ", 4) == 0) printf("[Su kien] %s\n", line + 4);
+                else if (strncmp(line, "ERR ", 4) == 0) printf("[Loi] %s\n", line + 4);
+                else printf("[Server] %s\n", line);
             }
         }
     }

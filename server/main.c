@@ -20,6 +20,7 @@ typedef struct {
     int fd;
     int logged_in;
     char username[32];
+    char addr[32];
     LineBuffer lb;
 } ClientSlot;
 
@@ -956,6 +957,10 @@ static void cmd_attack(ClientSlot *cli, int n, const char *target_user, const ch
 
         const char *winner = match_check_winner(m);
         if (winner) {
+            for (int k = 0; k < m->ship_count; k++) {
+                auth_record_result(m->ships[k].user,
+                                   strcmp(m->ships[k].team, winner) == 0);
+            }
             snprintf(evt, sizeof(evt), "EVT MATCH_END %d winner=%s", m->id, winner);
             notify_match(m, evt);
             log_event("MATCH", evt);
@@ -985,6 +990,7 @@ static void handle_line(ClientSlot *cli, const char *line) {
     char cmd[32], arg1[64], arg2[64];
     int n = sscanf(line, "%31s %63s %63s", cmd, arg1, arg2);
     if (n <= 0) return;
+    log_request(cli->addr, cli->logged_in ? cli->username : "-", line);
 
     if (strcmp(cmd, CMD_PING) == 0) {
         send_line(fd, "PONG");
@@ -1025,8 +1031,12 @@ static void handle_line(ClientSlot *cli, const char *line) {
         log_event("ACCESS", "Denied unauthenticated command");
         send_line(fd, "ERR unauthorized: login required");
     } else if (strcmp(cmd, CMD_WHOAMI) == 0) {
-        char resp[64];
-        snprintf(resp, sizeof(resp), "OK user:%s", cli->username);
+        Team *t = team_find_by_member(cli->username);
+        const char *st = match_find_by_user(cli->username) ? "IN_MATCH"
+                         : (t ? "IN_TEAM" : "LOBBY");
+        char resp[128];
+        snprintf(resp, sizeof(resp), "OK WHOAMI user=%s state=%s team=%s",
+                 cli->username, st, t ? t->name : "-");
         send_line(fd, resp);
     } else if (is_blocked_in_match(cmd) && match_find_by_user(cli->username)) {
         send_line(fd, "ERR 412 not allowed during a match");
@@ -1145,7 +1155,9 @@ int main(int argc, char *argv[]) {
         check_chest_spawns();
 
         if (FD_ISSET(listen_fd, &readfds)) {
-            int cfd = accept(listen_fd, NULL, NULL);
+            struct sockaddr_in caddr;
+            socklen_t clen = sizeof(caddr);
+            int cfd = accept(listen_fd, (struct sockaddr *)&caddr, &clen);
             if (cfd >= 0) {
                 int added = 0;
                 for (int i = 0; i < MAX_CLIENTS; i++) {
@@ -1153,8 +1165,10 @@ int main(int argc, char *argv[]) {
                         clients[i].fd = cfd;
                         clients[i].logged_in = 0;
                         clients[i].username[0] = '\0';
+                        snprintf(clients[i].addr, sizeof(clients[i].addr), "%s:%d",
+                                 inet_ntoa(caddr.sin_addr), ntohs(caddr.sin_port));
                         lb_init(&clients[i].lb);
-                        log_event("CONN", "Client connected");
+                        log_event("CONN", clients[i].addr);
                         added = 1;
                         break;
                     }
