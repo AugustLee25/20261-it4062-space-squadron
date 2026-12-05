@@ -30,9 +30,10 @@ static int find_account(const char *user) {
 }
 
 int auth_register(const char *user, const char *pass) {
-    if (!user || !pass || strlen(user) < 2 || strlen(pass) < 3) return -1;
-    if (strchr(user, ':') || strchr(pass, ':')) return -1;
-    if (find_account(user) >= 0 || account_count >= MAX_ACCOUNTS) return -1;
+    if (!user || !pass || strlen(user) < 2 || strlen(pass) < 3) return AUTH_ERR_INVALID;
+    if (strchr(user, ':') || strchr(pass, ':')) return AUTH_ERR_INVALID;
+    if (find_account(user) >= 0) return AUTH_ERR_EXISTS;
+    if (account_count >= MAX_ACCOUNTS) return AUTH_ERR_FULL;
 
     Account a;
     snprintf(a.username, sizeof(a.username), "%s", user);
@@ -46,7 +47,7 @@ int auth_register(const char *user, const char *pass) {
         fprintf(f, "%s:%s:%d:%d\n", a.username, a.password, a.wins, a.losses);
         fclose(f);
     }
-    return 0;
+    return AUTH_OK;
 }
 
 int auth_verify(const char *user, const char *pass) {

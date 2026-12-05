@@ -994,12 +994,21 @@ static void handle_line(ClientSlot *cli, const char *line) {
 
     if (strcmp(cmd, CMD_PING) == 0) {
         send_line(fd, "OK PONG");
-    } else if (strcmp(cmd, CMD_REGISTER) == 0 && n == 3) {
-        if (auth_register(arg1, arg2) == 0) {
-            log_event("AUTH", "New account registered");
-            send_line(fd, "OK register success");
+    } else if (strcmp(cmd, CMD_REGISTER) == 0) {
+        if (n != 3) {
+            send_line(fd, "ERR 400 usage: REGISTER <user> <pass>");
         } else {
-            send_line(fd, "ERR register failed");
+            int rc = auth_register(arg1, arg2);
+            if (rc == AUTH_OK) {
+                log_event("AUTH", "New account registered");
+                send_line(fd, "OK REGISTER");
+            } else if (rc == AUTH_ERR_EXISTS) {
+                send_line(fd, "ERR 409 username already exists");
+            } else if (rc == AUTH_ERR_FULL) {
+                send_line(fd, "ERR 500 server is full");
+            } else {
+                send_line(fd, "ERR 400 invalid username or password");
+            }
         }
     } else if (strcmp(cmd, CMD_LOGIN) == 0 && n == 3) {
         if (cli->logged_in) {
