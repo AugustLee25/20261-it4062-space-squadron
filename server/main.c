@@ -993,7 +993,7 @@ static void handle_line(ClientSlot *cli, const char *line) {
     log_request(cli->addr, cli->logged_in ? cli->username : "-", line);
 
     if (strcmp(cmd, CMD_PING) == 0) {
-        send_line(fd, "PONG");
+        send_line(fd, "OK PONG");
     } else if (strcmp(cmd, CMD_REGISTER) == 0 && n == 3) {
         if (auth_register(arg1, arg2) == 0) {
             log_event("AUTH", "New account registered");
