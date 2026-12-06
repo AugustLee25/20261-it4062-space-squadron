@@ -83,38 +83,46 @@ const char *chest_tier_name(int tier) {
 
 Chest *chest_spawn(int match_id) {
     if (qcount == 0) return NULL;
+    int slot = -1;
     for (int i = 0; i < MAX_CHESTS; i++) {
         if (!chests[i].used) {
-            Chest *c = &chests[i];
-            memset(c, 0, sizeof(Chest));
-            c->used = 1;
-            c->id = next_chest_id++;
-            c->match_id = match_id;
-
-            int r = rand() % 100;
-            if (r < 15) {
-                c->tier = CHEST_TIER_GOLD;
-                c->coin = CHEST_GOLD_COIN;
-            } else if (r < 45) {
-                c->tier = CHEST_TIER_SILVER;
-                c->coin = CHEST_SILVER_COIN;
-            } else {
-                c->tier = CHEST_TIER_BRONZE;
-                c->coin = CHEST_BRONZE_COIN;
-            }
-
-            const Question *q = &qbank[rand() % qcount];
-            c->is_mcq = q->is_mcq;
-            snprintf(c->question, sizeof(c->question), "%s", q->question);
-            snprintf(c->opt_a, sizeof(c->opt_a), "%s", q->opt_a);
-            snprintf(c->opt_b, sizeof(c->opt_b), "%s", q->opt_b);
-            snprintf(c->opt_c, sizeof(c->opt_c), "%s", q->opt_c);
-            snprintf(c->opt_d, sizeof(c->opt_d), "%s", q->opt_d);
-            snprintf(c->answer, sizeof(c->answer), "%s", q->answer);
-            return c;
+            slot = i;
+            break;
         }
     }
-    return NULL;
+    if (slot < 0) {
+        for (int i = 0; i < MAX_CHESTS; i++) {
+            if (chests[i].opened && (slot < 0 || chests[i].id < chests[slot].id)) {
+                slot = i;
+            }
+        }
+    }
+    if (slot < 0) return NULL;
+    Chest *c = &chests[slot];
+    memset(c, 0, sizeof(Chest));
+    c->used = 1;
+    c->id = next_chest_id++;
+    c->match_id = match_id;
+    int r = rand() % 100;
+    if (r < 15) {
+        c->tier = CHEST_TIER_GOLD;
+        c->coin = CHEST_GOLD_COIN;
+    } else if (r < 45) {
+        c->tier = CHEST_TIER_SILVER;
+        c->coin = CHEST_SILVER_COIN;
+    } else {
+        c->tier = CHEST_TIER_BRONZE;
+        c->coin = CHEST_BRONZE_COIN;
+    }
+    const Question *q = &qbank[rand() % qcount];
+    c->is_mcq = q->is_mcq;
+    snprintf(c->question, sizeof(c->question), "%s", q->question);
+    snprintf(c->opt_a, sizeof(c->opt_a), "%s", q->opt_a);
+    snprintf(c->opt_b, sizeof(c->opt_b), "%s", q->opt_b);
+    snprintf(c->opt_c, sizeof(c->opt_c), "%s", q->opt_c);
+    snprintf(c->opt_d, sizeof(c->opt_d), "%s", q->opt_d);
+    snprintf(c->answer, sizeof(c->answer), "%s", q->answer);
+    return c;
 }
 
 Chest *chest_find(int chest_id, int match_id) {
