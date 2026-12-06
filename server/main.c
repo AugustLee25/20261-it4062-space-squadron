@@ -891,8 +891,8 @@ static void cmd_repair(ClientSlot *cli, int n, const char *arg1) {
         return;
     }
 
-    int amt = atoi(arg1);
-    if (amt <= 0) {
+    int amt = 0;
+    if (!parse_positive_int(arg1, &amt)) {
         send_line(cli->fd, "ERR 400 invalid hp amount");
         return;
     }
