@@ -1,4 +1,6 @@
 #include <arpa/inet.h>
+#include <errno.h>
+#include <limits.h>
 #include <netinet/in.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -760,6 +762,18 @@ static void cmd_open_chest(ClientSlot *cli, const char *raw_line) {
     log_event("CHEST", logmsg);
 }
 
+/* Parse chuoi thanh so nguyen duong, chan tran so va ky tu rac */
+static int parse_positive_int(const char *s, int *out) {
+    if (!s || s[0] == '\0' || s[0] == '-' || s[0] == '+') return 0;
+    errno = 0;
+    char *end = NULL;
+    long val = strtol(s, &end, 10);
+    if (errno == ERANGE || end == s || *end != '\0') return 0;
+    if (val <= 0 || val > INT_MAX) return 0;
+    *out = (int)val;
+    return 1;
+}
+
 /* BUY <vat_pham> [so_luong_hoac_vi_tri] */
 static void cmd_buy(ClientSlot *cli, int n, const char *item, const char *arg2) {
     if (n < 2) {
@@ -777,14 +791,28 @@ static void cmd_buy(ClientSlot *cli, int n, const char *item, const char *arg2) 
         return;
     }
 
-    int param = (n >= 3) ? atoi(arg2) : 1;
+    int param = 1;
+    if (n >= 3 && !parse_positive_int(arg2, &param)) {
+        send_line(cli->fd, "ERR 400 invalid quantity");
+        return;
+    }
+
     if (strcmp(item, "AMMO_30MM") == 0) {
-        if (param <= 0) { send_line(cli->fd, "ERR 400 invalid quantity"); return; }
-        int cost = param * PRICE_AMMO_30MM;
-        if (s->coin < cost) { send_line(cli->fd, "ERR 430 not enough coin"); return; }
-        s->coin -= cost;
+        if (param > s->coin / PRICE_AMMO_30MM) {
+            send_line(cli->fd, "ERR 430 not enough coin");
+            return;
+        }
+        if (param > (INT_MAX - s->ammo) / AMMO_CRATE_SIZE) {
+            send_line(cli->fd, "ERR 431 ammo limit reached");
+            return;
+        }
+        s->coin -= param * PRICE_AMMO_30MM;
         s->ammo += param * AMMO_CRATE_SIZE;
     } else if (strcmp(item, "LASER") == 0) {
+        if (n >= 3) {
+            send_line(cli->fd, "ERR 400 usage: BUY LASER");
+            return;
+        }
         if (1 + s->lasers >= MAX_CANNONS) {
             send_line(cli->fd, "ERR 431 cannon limit reached");
             return;
@@ -793,14 +821,18 @@ static void cmd_buy(ClientSlot *cli, int n, const char *item, const char *arg2) 
         s->coin -= PRICE_LASER;
         s->lasers++;
     } else if (strcmp(item, "LASER_POWER") == 0) {
-        if (param <= 0) { send_line(cli->fd, "ERR 400 invalid quantity"); return; }
-        int cost = param * PRICE_LASER_POWER;
-        if (s->coin < cost) { send_line(cli->fd, "ERR 430 not enough coin"); return; }
-        s->coin -= cost;
+        if (param > s->coin / PRICE_LASER_POWER) {
+            send_line(cli->fd, "ERR 430 not enough coin");
+            return;
+        }
+        if (param > (INT_MAX - s->laser_power) / LASER_POWER_SHOTS) {
+            send_line(cli->fd, "ERR 431 laser power limit reached");
+            return;
+        }
+        s->coin -= param * PRICE_LASER_POWER;
         s->laser_power += param * LASER_POWER_SHOTS;
     } else if (strcmp(item, "MISSILE") == 0) {
-        if (param <= 0) { send_line(cli->fd, "ERR 400 invalid quantity"); return; }
-        if (s->missiles + param > MAX_MISSILES) {
+        if (param > MAX_MISSILES - s->missiles) {
             send_line(cli->fd, "ERR 431 missile limit reached");
             return;
         }
@@ -815,9 +847,11 @@ static void cmd_buy(ClientSlot *cli, int n, const char *item, const char *arg2) 
 
         int slot = -1;
         if (n >= 3) {
-            int p = atoi(arg2);
-            if (p != 1 && p != 2) { send_line(cli->fd, "ERR 400 armor slot must be 1 or 2"); return; }
-            slot = p - 1;
+            if (param != 1 && param != 2) {
+                send_line(cli->fd, "ERR 400 armor slot must be 1 or 2");
+                return;
+            }
+            slot = param - 1;
         } else {
             if (s->armor[0] == 0) slot = 0;
             else if (s->armor[1] == 0) slot = 1;
