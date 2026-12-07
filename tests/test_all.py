@@ -115,6 +115,8 @@ def main():
         assert "OK OPEN_CHEST" in send_cmd(s0, f"OPEN_CHEST {cid} {q_ans[q_text]}")
         s1.recv(4096)
         assert "ERR 434" in send_cmd(s1, f"OPEN_CHEST {cid} {q_ans[q_text]}")
+        assert "ERR 430" in send_cmd(s0, "BUY AMMO_30MM 30000000")
+        assert "ERR 400" in send_cmd(s0, "BUY AMMO_30MM -5")
         assert "OK BUY AMMO_30MM" in send_cmd(s0, "BUY AMMO_30MM 1")
         print("[PASS] 5. Chest drop/open & shop")
 
